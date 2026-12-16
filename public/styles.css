@@ -47,3 +47,6 @@ button.zero { border-color: #0969da; color: #0969da; }
 .plan { color: #6f42c1; }
 label { display: inline-flex; gap: 6px; align-items: center; }
 input { padding: 6px; }
+.notice { border-color: #d4a72c; background: #fff8c5; }
+.ok { color: #1a7f37; font-weight: 600; }
+.operator-box input { margin-left: 4px; }

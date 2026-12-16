@@ -41,7 +41,7 @@ const PLAN_SCALES: Scale[] = [
 
 let operator = sessionStorage.getItem(OPERATOR_KEY) ?? '';
 let lines: Line[] = [];
-let screen: 'name' | 'daily' | 'list' | 'weighing' = 'name';
+let screen: 'daily' | 'list' | 'weighing' = 'list';
 let activeLine: Line | null = null;
 let reading: Reading | null = null;
 let unsubscribe: (() => void) | null = null;
@@ -68,6 +68,16 @@ function formatWeight(value: number, unit: string): string {
 
 function formatBound(value: number): string {
   return String(Math.round(value * 1000) / 1000);
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (ch) => {
+    if (ch === '&') return '&amp;';
+    if (ch === '<') return '&lt;';
+    if (ch === '>') return '&gt;';
+    if (ch === '"') return '&quot;';
+    return '&#39;';
+  });
 }
 
 function lineBounds(line: Pick<Line, 'target' | 'tolerancePct'>) {
@@ -120,9 +130,51 @@ function startWeighing(line: Line): void {
     if (msg === null) return;
     reading = { weight: msg.weight, containerWeight: msg.containerWeight, stable: msg.stable, at: Date.now() };
     lastValidAt = Date.now();
-    render();
+    updateLiveDom();
   });
   render();
+}
+
+function updateLiveDom(): void {
+  if (screen === 'daily') {
+    const signalOk = hasSignal();
+    const liveEl = document.querySelector('.live-weight');
+    if (!liveEl) return;
+    liveEl.className = `live-weight ${signalOk ? '' : 'no-signal'}`;
+    liveEl.textContent = signalOk ? (reading ? `${formatWeight(reading.weight, 'g')} g` : '--') : 'No signal';
+    const stableEl = document.getElementById('daily-stable');
+    if (stableEl) stableEl.textContent = `Stable: ${reading?.stable ? 'yes' : 'no'}`;
+    const readingsEl = document.getElementById('daily-readings');
+    if (readingsEl) readingsEl.textContent = `Readings: ${dailyReadings.map((r) => r.toFixed(1)).join(', ') || '-'}`;
+    const btn = document.getElementById('record-reading') as HTMLButtonElement | null;
+    if (btn) btn.disabled = !signalOk || reading?.stable !== true;
+    return;
+  }
+  if (screen !== 'weighing' || !activeLine) return;
+  const line = activeLine;
+  const { min, max } = lineBounds(line);
+  const signalOk = hasSignal();
+  const weight = reading?.weight ?? 0;
+  const status = !reading ? '' : weight < min ? 'UNDER' : weight > max ? 'OVER' : 'IN RANGE';
+  const statusClass = status === 'UNDER' ? 'under' : status === 'OVER' ? 'over' : status === 'IN RANGE' ? 'in-range' : '';
+  const liveEl = document.querySelector('.live-weight');
+  if (liveEl) {
+    liveEl.className = `live-weight ${statusClass} ${signalOk ? '' : 'no-signal'}`;
+    liveEl.textContent = signalOk ? `${formatWeight(weight, line.unit)} ${line.unit}` : 'No signal';
+  }
+  const statusEl = document.querySelector('.status');
+  if (statusEl) {
+    statusEl.className = `status ${statusClass}`;
+    statusEl.textContent = signalOk ? status : 'No signal';
+  }
+  const infoEl = document.getElementById('weigh-info');
+  if (infoEl) {
+    infoEl.textContent = `Stable: ${reading?.stable ? 'yes' : 'no'} | Container weight: ${reading ? formatWeight(reading.containerWeight, line.unit) : '--'} ${line.unit} | Zeroed: ${(reading?.containerWeight ?? 0) > 0 ? 'yes' : 'no'}`;
+  }
+  const finishButton = document.getElementById('finish') as HTMLButtonElement | null;
+  if (finishButton) {
+    finishButton.disabled = !((reading?.containerWeight ?? 0) > 0 && reading?.stable === true && inRange(line, weight) && signalOk && status !== '');
+  }
 }
 
 function closeWeighing(): void {
@@ -162,21 +214,9 @@ function startDailyCheck(): void {
     if (msg === null) return;
     reading = { weight: msg.weight, containerWeight: msg.containerWeight, stable: msg.stable, at: Date.now() };
     lastValidAt = Date.now();
-    render();
+    updateLiveDom();
   });
   render();
-}
-
-async function enterApp(newOperator: string): Promise<void> {
-  operator = newOperator;
-  sessionStorage.setItem(OPERATOR_KEY, operator);
-  if (dailyPassed()) {
-    screen = 'list';
-    await refreshLines();
-    render();
-  } else {
-    startDailyCheck();
-  }
 }
 
 function simulatorControls(): string {
@@ -203,53 +243,46 @@ function simulatorControls(): string {
   `;
 }
 
-function renderName(): string {
-  return `
-    <h1>Weighing Station</h1>
-    <form id="operator-form" class="card">
-      <label>Operator name
-        <input id="operator-input" value="${operator}" placeholder="e.g. budi" required>
-      </label>
-      <button type="submit">Continue</button>
-    </form>
-  `;
-}
-
 function renderDaily(): string {
   const live = reading ? `${formatWeight(reading.weight, 'g')} g` : '--';
   const signalOk = hasSignal();
   const stable = reading?.stable === true;
   return `
-    <h1>Daily Scale Check</h1>
+    <div class="top">
+      <h1>Daily Scale Check</h1>
+      <button id="daily-back">Back to order lines</button>
+    </div>
     <p>Place the 100 g test weight and record 3 stable readings. Weighing is blocked until the check passes.</p>
     <div class="card">
       <div class="live-weight ${signalOk ? '' : 'no-signal'}">${signalOk ? live : 'No signal'}</div>
-      <p>Stable: ${stable ? 'yes' : 'no'}</p>
-      <p>Readings: ${dailyReadings.map((r) => r.toFixed(1)).join(', ') || '-'}</p>
+      <p id="daily-stable">Stable: ${stable ? 'yes' : 'no'}</p>
+      <p id="daily-readings">Readings: ${dailyReadings.map((r) => r.toFixed(1)).join(', ') || '-'}</p>
       <button id="record-reading" ${!signalOk || !stable ? 'disabled' : ''}>Record 100 g reading</button>
       <button id="reset-daily">Reset readings</button>
-      ${dailyMessage ? `<p class="warn">${dailyMessage}</p>` : ''}
+      ${dailyMessage ? `<p class="warn">${escapeHtml(dailyMessage)}</p>` : ''}
     </div>
     ${simulatorControls()}
   `;
 }
 
 function renderList(): string {
+  const operatorName = operator.trim();
+  const dailyOk = dailyPassed();
   const rows = lines.map((line) => {
-    const locked = line.lockedBy ? `🔒 ${line.lockedBy}` : '';
+    const locked = line.lockedBy ? `🔒 ${escapeHtml(line.lockedBy)}` : '';
     const result = line.result
-      ? `${formatWeight(line.result.weight, line.result.unit)} ${line.result.unit} by ${line.result.operator}`
+      ? `${formatWeight(line.result.weight, line.result.unit)} ${line.result.unit} by ${escapeHtml(line.result.operator)}`
       : '';
     return `
       <tr>
         <td>${line.lineId}</td>
-        <td>${line.material}</td>
+        <td>${escapeHtml(line.material)}</td>
         <td>${formatWeight(line.target, line.unit)} ${line.unit}</td>
         <td>${line.status}</td>
         <td>${locked}</td>
         <td>${result}</td>
         <td>${line.status === 'Pending'
-          ? `<button data-lock="${line.lineId}" ${line.lockedBy && line.lockedBy !== operator ? 'disabled' : ''}>${line.lockedBy === operator ? 'Resume' : 'Weigh'}</button>`
+          ? `<button data-lock="${line.lineId}" ${line.lockedBy && line.lockedBy !== operatorName ? 'disabled' : ''}>${line.lockedBy === operatorName && operatorName ? 'Resume' : 'Weigh'}</button>`
           : ''}</td>
       </tr>
     `;
@@ -257,9 +290,18 @@ function renderList(): string {
   return `
     <header class="top">
       <h1>Weighing Station</h1>
-      <div>Operator: <strong>${operator}</strong> <button id="change-operator">Change</button></div>
+      <div class="operator-box">
+        <label>Operator <input id="operator-input" value="${escapeHtml(operator)}" placeholder="e.g. budi"></label>
+      </div>
     </header>
-    ${listError ? `<p class="error">${listError}</p>` : ''}
+    ${listError ? `<p class="error">${escapeHtml(listError)}</p>` : ''}
+    ${dailyOk
+      ? `<p class="ok">Daily check: passed</p>`
+      : `<div class="card notice">
+           <strong>Daily scale check belum lulus.</strong> Penimbangan diblokir sampai pengecekan beban uji 100 g × 3 selesai.
+           <button id="start-daily">Mulai daily check</button>
+         </div>`}
+    <h2>Order lines</h2>
     <table>
       <thead><tr><th>Line</th><th>Material</th><th>Target</th><th>Status</th><th>Locked by</th><th>Result</th><th></th></tr></thead>
       <tbody>${rows}</tbody>
@@ -290,8 +332,8 @@ function renderWeighing(): string {
   }
   return `
     <header class="top">
-      <h1>Weighing ${line.lineId} — ${line.material}</h1>
-      <div>Operator: <strong>${operator}</strong></div>
+      <h1>Weighing ${line.lineId} — ${escapeHtml(line.material)}</h1>
+      <div>Operator: <strong>${escapeHtml(operator)}</strong></div>
     </header>
     <div class="card">
       <p>Target: <strong>${formatWeight(line.target, line.unit)} ${line.unit}</strong> (±${line.tolerancePct}%)</p>
@@ -301,9 +343,9 @@ function renderWeighing(): string {
         ${signalOk ? `${formatWeight(weight, line.unit)} ${line.unit}` : 'No signal'}
       </div>
       <p class="status ${statusClass}">${signalOk ? status : 'No signal'}</p>
-      <p>Stable: ${reading?.stable ? 'yes' : 'no'} | Container weight: ${reading ? formatWeight(reading.containerWeight, line.unit) : '--'} ${line.unit} | Zeroed: ${zeroed ? 'yes' : 'no'}</p>
-      <p id="zero-message" class="warn">${zeroMessage}</p>
-      ${weighError ? `<p class="error">${weighError}</p>` : ''}
+      <p id="weigh-info">Stable: ${reading?.stable ? 'yes' : 'no'} | Container weight: ${reading ? formatWeight(reading.containerWeight, line.unit) : '--'} ${line.unit} | Zeroed: ${zeroed ? 'yes' : 'no'}</p>
+      <p id="zero-message" class="warn">${escapeHtml(zeroMessage)}</p>
+      ${weighError ? `<p class="error">${escapeHtml(weighError)}</p>` : ''}
       <div class="row">
         <button id="finish" ${canFinish ? '' : 'disabled'}>Finish</button>
         <button id="cancel" class="danger">Cancel</button>
@@ -314,29 +356,46 @@ function renderWeighing(): string {
 }
 
 function render(): void {
-  if (screen === 'name') root.innerHTML = renderName();
-  else if (screen === 'daily') root.innerHTML = renderDaily();
+  if (screen === 'daily') root.innerHTML = renderDaily();
   else if (screen === 'list') root.innerHTML = renderList();
   else root.innerHTML = renderWeighing();
   bindEvents();
 }
 
 function bindEvents(): void {
-  const form = document.getElementById('operator-form') as HTMLFormElement | null;
-  if (form) {
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      const input = document.getElementById('operator-input') as HTMLInputElement;
-      const name = input.value.trim();
-      if (!name) return;
-      void enterApp(name);
-    });
-  }
+  const operatorInput = document.getElementById('operator-input') as HTMLInputElement | null;
+  operatorInput?.addEventListener('input', () => {
+    operator = operatorInput.value;
+    const trimmed = operator.trim();
+    if (trimmed) sessionStorage.setItem(OPERATOR_KEY, trimmed);
+    else sessionStorage.removeItem(OPERATOR_KEY);
+  });
+
+  document.getElementById('start-daily')?.addEventListener('click', () => startDailyCheck());
+  document.getElementById('daily-back')?.addEventListener('click', () => {
+    stopScaleSubscription();
+    reading = null;
+    lastValidAt = 0;
+    screen = 'list';
+    render();
+  });
 
   document.querySelectorAll<HTMLButtonElement>('[data-lock]').forEach((button) => {
     button.addEventListener('click', async () => {
       const lineId = button.dataset.lock!;
       listError = '';
+      const operatorName = operator.trim();
+      if (!operatorName) {
+        listError = 'Isi nama operator terlebih dahulu.';
+        render();
+        return;
+      }
+      operator = operatorName;
+      sessionStorage.setItem(OPERATOR_KEY, operator);
+      if (!dailyPassed()) {
+        startDailyCheck();
+        return;
+      }
       const res = await api<{ error?: string }>(`/api/lines/${lineId}/lock`, {
         method: 'POST',
         headers: jsonHeaders(),
@@ -352,14 +411,6 @@ function bindEvents(): void {
       const line = lines.find((l) => l.lineId === lineId);
       if (line) startWeighing(line);
     });
-  });
-
-  document.getElementById('change-operator')?.addEventListener('click', () => {
-    sessionStorage.removeItem(OPERATOR_KEY);
-    operator = '';
-    screen = 'name';
-    stopScaleSubscription();
-    render();
   });
 
   const recordButton = document.getElementById('record-reading');
@@ -482,20 +533,12 @@ function bindEvents(): void {
 
 setInterval(() => {
   if ((screen === 'weighing' || screen === 'daily') && !hasSignal() && reading !== null) {
-    render();
+    updateLiveDom();
   }
 }, 500);
 
 async function init(): Promise<void> {
-  if (operator) {
-    if (dailyPassed()) {
-      screen = 'list';
-      await refreshLines();
-    } else {
-      startDailyCheck();
-      return;
-    }
-  }
+  await refreshLines();
   render();
 }
 
