@@ -374,6 +374,8 @@ function bindEvents(): void {
           markDailyPassed();
           dailyMessage = `Daily check passed (avg ${check.average} g, deviation ${check.deviationPct}%).`;
           stopScaleSubscription();
+          scale.clearScale();
+          containerPlaced = false;
           void refreshLines().then(() => {
             screen = 'list';
             render();
@@ -411,6 +413,7 @@ function bindEvents(): void {
         scale.remove(Number(button.dataset.g));
       } else if (sim === 'clear') {
         scale.clearScale();
+        containerPlaced = false;
       } else if (sim === 'zero') {
         zeroMessage = '';
         const ok = scale.zero();
