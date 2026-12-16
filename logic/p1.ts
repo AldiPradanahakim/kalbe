@@ -14,7 +14,7 @@ function normalizeUnit(unit: unknown): string | null {
   if (typeof unit !== 'string') return null;
 
   const normalized = unit.trim().toLowerCase();
-  return normalized in UNIT_IN_MG ? normalized : null;
+  return Object.hasOwn(UNIT_IN_MG, normalized) ? normalized : null;
 }
 
 function truncate(value: number, decimals: number): number {

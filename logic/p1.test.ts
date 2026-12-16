@@ -149,6 +149,41 @@ test('pemotongan desimal 0 sampai 6 bekerja', () => {
   assert.equal(readScaleMessage(raw, 'g', 6)?.weight, 123.456789);
 });
 
+test('unit berupa properti bawaan Object ditolak sebagai unit tidak dikenal', () => {
+  assert.equal(
+    readScaleMessage(
+      '{"weight":1,"containerWeight":0,"unit":"constructor"}',
+      'g',
+      1
+    ),
+    null
+  );
+  assert.equal(
+    readScaleMessage(
+      '{"weight":1,"containerWeight":0,"unit":"__proto__"}',
+      'g',
+      1
+    ),
+    null
+  );
+  assert.equal(
+    readScaleMessage(
+      '{"weight":1,"containerWeight":0,"unit":"g"}',
+      'constructor',
+      1
+    ),
+    null
+  );
+  assert.equal(
+    readScaleMessage(
+      '{"weight":1,"containerWeight":0,"unit":"g"}',
+      '__proto__',
+      1
+    ),
+    null
+  );
+});
+
 test('0.29 tidak terdampak error floating point', () => {
   assert.equal(
     readScaleMessage(
